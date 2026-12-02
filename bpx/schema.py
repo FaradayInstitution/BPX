@@ -58,6 +58,12 @@ class Header(ExtraBaseModel):
         examples=["DFN"],
         description=('Model type ("SPM", "SPMe", "DFN", "Partial")'),
     )
+    macroscopic_dimensionality: Literal[1, 2, 3] = Field(
+        None,
+        alias="Macroscopic dimensionality",
+        examples=[1],
+        description=("Macroscopic dimensionality of a DFN model (1, 2, or 3)"),
+    )
 
     @field_validator("bpx", mode="before")
     @classmethod
@@ -76,6 +82,21 @@ class Header(ExtraBaseModel):
                 stacklevel=2,
             )
         return value
+
+    @model_validator(mode="after")
+    def _validate_macroscopic_dimensionality(self) -> Header:
+        """
+        Defaults macroscopic dimensionality to 1 for DFN models if omitted, and rejects
+        inclusion for SPM and SPMe models. Optional for Partial models, with no default.
+        """
+
+        if self.model == "DFN" and self.macroscopic_dimensionality is None:
+            self.macroscopic_dimensionality = 1  # Default to 1D if not provided
+        elif self.model in ("SPM", "SPMe") and self.macroscopic_dimensionality is not None:
+            msg = "Macroscopic dimensionality not applicable to SPM or SPMe models."
+            raise ValueError(msg)
+
+        return self
 
 
 class Cell(ExtraBaseModel):
@@ -139,6 +160,11 @@ class Cell(ExtraBaseModel):
         examples=[1000.0],
         description="Specific heat capacity (lumped)",
     )
+    series_resistance: FloatFunctionTable = Field(
+        alias="Series resistance [Ohm]",
+        examples=[0.005],
+        description="Series resistance (constant or function of temperature)",
+    )
 
     @model_validator(mode="before")
     @classmethod
@@ -179,10 +205,15 @@ class Electrolyte(ExtraBaseModel):
     Electrolyte parameters.
     """
 
-    cation_transference_number: FloatInt = Field(
+    cation_transference_number: FloatFunctionTable = Field(
         alias="Cation transference number",
         examples=[0.259],
         description="Cation transference number",
+    )
+    thermodynamic_factor: FloatFunctionTable = Field(
+        alias="Thermodynamic factor",
+        examples=[1.0],
+        description="Thermodynamic factor",
     )
     diffusivity: FloatFunctionTable = Field(
         alias="Diffusivity [m2.s-1]",

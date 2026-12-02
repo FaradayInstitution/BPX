@@ -39,9 +39,10 @@ class TestParsers(unittest.TestCase):
         base = """
             {
                 "Header": {
-                        "BPX": "1.0.0",
+                        "BPX": "1.2.0",
                         "Title": "Parameterisation example of an NMC111|graphite 12.5 Ah pouch cell",
-                        "Model": "DFN"
+                        "Model": "DFN",
+                        "Macroscopic dimensionality": 1
                 },
                 "Parameterisation": {
                         "Cell": {
@@ -54,7 +55,8 @@ class TestParsers(unittest.TestCase):
                             "Electrode area [m2]": 0.016808,
                             "Number of electrode pairs connected in parallel to make a cell": 34,
                             "External surface area [m2]": 0.0379,
-                            "Volume [m3]": 0.000128
+                            "Volume [m3]": 0.000128,
+                            "Series resistance [Ohm]": 1.5
                         },
                         "Electrolyte": {
                             "Cation transference number": 0.2594,
@@ -62,7 +64,8 @@ class TestParsers(unittest.TestCase):
                                 "0.1297 * (x / 1000) ** 3 - 2.51 * (x / 1000) ** 1.5 + 3.329 * (x / 1000)",
                             "Diffusivity [m2.s-1]": "8.794e-11 * (x / 1000) ** 2 - 3.972e-10 * (x / 1000) + 4.862e-10",
                             "Conductivity activation energy [J.mol-1]": 17100,
-                            "Diffusivity activation energy [J.mol-1]": 17100
+                            "Diffusivity activation energy [J.mol-1]": 17100,
+                            "Thermodynamic factor": 1.0
                         },
                         "Negative electrode": {
                             "Particle radius [m]": 4.12e-06,
@@ -224,6 +227,7 @@ class TestParsers(unittest.TestCase):
         state = obj.pop("State")
         # v0.x used a numeric version field
         obj["Header"]["BPX"] = 0.4
+        del obj["Header"]["Macroscopic dimensionality"]
         cell = obj["Parameterisation"]["Cell"]
         ic = state["Initial conditions"]
         te = state["Thermal environment"]
@@ -231,6 +235,9 @@ class TestParsers(unittest.TestCase):
         cell["Ambient temperature [K]"] = te["Ambient temperature [K]"]
         # v0.x described thermal behaviour via a lumped thermal conductivity
         cell["Thermal conductivity [W.m-1.K-1]"] = 1.5
+        # v1.2 additions with no v0.x equivalent
+        del cell["Series resistance [Ohm]"]
+        del obj["Parameterisation"]["Electrolyte"]["Thermodynamic factor"]
         obj["Parameterisation"]["Electrolyte"]["Initial concentration [mol.m-3]"] = ic[
             "Initial electrolyte concentration [mol.m-3]"
         ]
@@ -254,6 +261,9 @@ class TestParsers(unittest.TestCase):
         assert bpx.state.thermal_environment.heat_transfer_coefficient is None
         assert bpx.state.initial_conditions.initial_hysteresis_state_positive is None
         assert bpx.state.initial_conditions.initial_hysteresis_state_negative is None
+        # v1.2 parameters are set to values that reproduce the v0.x equations
+        assert bpx.parameterisation.cell.series_resistance == 0
+        assert bpx.parameterisation.electrolyte.thermodynamic_factor == 1
 
     def test_v0_str_is_converted_with_warning(self) -> None:
         with _recorded_warnings() as records:
@@ -330,6 +340,11 @@ class TestParsers(unittest.TestCase):
         with pytest.raises(ValueError, match="Header"):
             is_legacy_bpx({"Parameterisation": {}})
 
+    def test_invalid_version_field_raises(self) -> None:
+        for version in ["not a version", True, None]:
+            with self.subTest(version=version), pytest.raises(ValueError, match="Invalid BPX version field"):
+                is_legacy_bpx({"Header": {"BPX": version}})
+
     def test_legacy_example_files_are_converted(self) -> None:
         # the bundled examples are genuine v0.x files (no State block)
         examples = sorted(EXAMPLES_DIR.glob("*.json"))
@@ -339,3 +354,11 @@ class TestParsers(unittest.TestCase):
                 bpx = parse_bpx_file(path)
                 assert self._legacy_warned(records)
                 assert bpx.state is not None
+
+    def test_v0_conversion_without_electrolyte(self) -> None:
+        # SPM files have no Electrolyte section, so no thermodynamic factor is added
+        v0_obj = self._make_v0_obj()
+        del v0_obj["Parameterisation"]["Electrolyte"]
+        converted = convert_v0_to_v1(v0_obj)
+        assert "Electrolyte" not in converted["Parameterisation"]
+        assert converted["Parameterisation"]["Cell"]["Series resistance [Ohm]"] == 0
