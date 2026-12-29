@@ -382,6 +382,27 @@ class TestSchema(unittest.TestCase):
         with pytest.raises(ValidationError):
             adapter.validate_python(test)
 
+    def test_function_call_not_allowed(self) -> None:
+        disallowed = [
+            "x + 0*len(str(exec(chr(49))))",
+            "eval(x)",
+            "open(x)",
+            "exp1(x)",
+        ]
+        for expr in disallowed:
+            with self.subTest(expr=expr):
+                test = copy.deepcopy(self.base)
+                test["Parameterisation"]["Electrolyte"]["Conductivity [S.m-1]"] = expr
+                with pytest.raises(ValidationError, match="Invalid Function: "):
+                    adapter.validate_python(test)
+
+    def test_function_allowed_math_calls(self) -> None:
+        test = copy.deepcopy(self.base)
+        test["Parameterisation"]["Electrolyte"]["Conductivity [S.m-1]"] = "exp(x) + tanh(x) + cosh(x)"
+        obj = adapter.validate_python(test)
+        pyfunct = obj.parameterisation.electrolyte.conductivity.to_python_function()
+        assert pyfunct(0.0) == pytest.approx(2.0)
+
     def test_to_python_function(self) -> None:
         test = copy.deepcopy(self.base)
         test["Parameterisation"]["Electrolyte"]["Conductivity [S.m-1]"] = "2.0 * x"
