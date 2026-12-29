@@ -19,7 +19,8 @@ class ExpressionParser:
         fnumber = ppc.number()
         ident = pp.Literal("x")
 
-        fn_ident = pp.Word(pp.alphas, pp.alphanums)
+        # Restrict function calls to the math functions imported by Function.default_preamble
+        fn_ident = pp.one_of("exp tanh cosh", as_keyword=True)
         plus, minus, mult, div = map(pp.Literal, "+-*/")
         lpar, rpar = map(pp.Suppress, "()")
         addop = plus | minus
